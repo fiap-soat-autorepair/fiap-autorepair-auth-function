@@ -1,0 +1,12 @@
+{
+  "IsEncrypted": false,
+  "Values": {
+    "AzureWebJobsStorage": "UseDevelopmentStorage=true",
+    "FUNCTIONS_WORKER_RUNTIME": "dotnet-isolated",
+    "ConnectionStrings__DefaultConnection": "Server=localhost,1433;Database=FiapWorkshop;User Id=sa;Password=CHANGE_ME;TrustServerCertificate=True;",
+    "Jwt__Issuer": "Fiap.Workshop",
+    "Jwt__Audience": "Fiap.Workshop",
+    "Jwt__SecretKey": "CHANGE_THIS_SECRET_KEY_MIN_32_CHARS_IN_PRODUCTION!",
+    "Jwt__ExpirationInMinutes": "15"
+  }
+}

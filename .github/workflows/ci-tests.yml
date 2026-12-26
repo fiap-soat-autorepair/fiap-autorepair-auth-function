@@ -1,0 +1,61 @@
+name: CI - Tests
+
+# Workflow reutilizável: build e testes, chamado pelos pipelines de PR e develop.
+# Os jobs que chamam este workflow se chamam todos "CI", então os checks saem com o mesmo nome
+# ("CI / Build", "CI / Unit Tests") em qualquer evento. É isso que deixa o PR automático
+# develop → main passar nos checks obrigatórios: PR aberto pelo GITHUB_TOKEN não dispara pipeline,
+# mas o push na develop já rodou estes mesmos checks no mesmo commit.
+on:
+  workflow_call:
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.x'
+
+      - name: Restore
+        run: dotnet restore Fiap.AutoRepair.Auth.slnx
+
+      - name: Build
+        run: dotnet build Fiap.AutoRepair.Auth.slnx --no-restore --configuration Release
+
+  unit-tests:
+    name: Unit Tests
+    runs-on: ubuntu-latest
+    needs: build
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.x'
+
+      - name: Restore
+        run: dotnet restore Fiap.AutoRepair.Auth.slnx
+
+      - name: Unit Tests
+        run: >
+          dotnet test
+          tests/Fiap.AutoRepair.Auth.UnitTests/Fiap.AutoRepair.Auth.UnitTests.csproj
+          --no-restore
+          --configuration Release
+          --logger "trx;LogFileName=unit-results.trx"
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-results
+          path: '**/*.trx'

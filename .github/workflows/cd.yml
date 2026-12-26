@@ -128,3 +128,24 @@ jobs:
             --key-name apim-gateway \
             --key-value "$GATEWAY_KEY" \
             -o none
+
+      # Pelo gateway, como o cliente chama. Um CPF inválido tem de voltar 400 da validação da
+      # function: prova que o gateway alcançou a function com a chave (sem a chave seria 401) e
+      # que o código publicado está respondendo, sem depender de um cliente cadastrado no banco.
+      - name: Smoke test through the gateway
+        env:
+          GATEWAY_RESOURCE_GROUP: rg-autorepair-aks
+        run: |
+          gateway=$(az apim list --resource-group "$GATEWAY_RESOURCE_GROUP" --query "[0].gatewayUrl" -o tsv)
+          url="$gateway/$TF_VAR_environment/auth/cpf"
+          body='{"correlationId":"00000000-0000-0000-0000-000000000001","cpf":"11111111111"}'
+          for attempt in $(seq 1 12); do
+            status=$(curl -s -o /dev/null -w "%{http_code}" -X POST "$url" -H "Content-Type: application/json" -d "$body" || true)
+            echo "Tentativa $attempt: HTTP $status"
+            if [[ "$status" == "400" ]]; then
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "O gateway não respondeu 400 em $url" >&2
+          exit 1

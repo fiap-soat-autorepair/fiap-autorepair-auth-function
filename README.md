@@ -11,6 +11,7 @@ Serverless function (Azure Functions) que autentica o cliente por CPF e emite o 
 - [Observabilidade](#observabilidade)
 - [Testes](#testes)
 - [CI](#ci)
+- [Infraestrutura e deploy](#infraestrutura-e-deploy)
 
 ## O que faz
 
@@ -55,9 +56,7 @@ Já fechadas no refinamento da Fase 3 (backlog da API, ticket 45):
 - **O Terraform da Function App fica neste repo.** O deploy cria a infra e publica o código. Rejeitado: o repo `infra-k8s`, que é do cluster.
 - **A chave do JWT é compartilhada pelo Azure Key Vault**, lida pela function e pelo pipeline da API. Rejeitado: um segredo da organização no GitHub copiado à mão a cada `apply`.
 
-**Pendentes neste ticket:**
-
-- Login próprio no banco, só com leitura na tabela `Customers`. Localmente a function usa o mesmo login da API (etapa 4, junto com o Terraform).
+**Login próprio no banco (etapa 4):** na Azure a function entra com o usuário `autorepair_auth`, criado pelo repo `fiap-autorepair-infra-database`, que só tem `SELECT` em `dbo.Customers (Id, Document, IsActive)`. A permissão é concedida pelo `db/init.sql` da API. Localmente a function continua usando o login da API.
 
 ## Estrutura
 
@@ -67,6 +66,7 @@ src/
   Fiap.AutoRepair.Auth.Application     use case, Output, interfaces de repositório e de token
   Fiap.AutoRepair.Auth.Infrastructure  acesso ao banco (Microsoft.Data.SqlClient), emissão do JWT e métricas
   Fiap.AutoRepair.Auth.Function        HTTP trigger, validação e mapeamento da requisição, DI e OpenTelemetry
+infra/                                 Terraform da Function App e da rota no API Gateway
 tests/
   Fiap.AutoRepair.Auth.UnitTests         use case, token, métricas, validator, mapper, trigger HTTP e composição do DI
   Fiap.AutoRepair.Auth.IntegrationTests  repositório e use case contra SQL Server, com o schema da API
@@ -144,4 +144,36 @@ Mesmo desenho da API:
 - **`ci-pull-request.yml`**: roda em todo PR para `develop` ou `main`.
 - **`ci-develop.yml`**: roda no push na `develop` e, se passar, abre automaticamente o PR `develop` → `main`.
 
-O deploy (`ci-main.yml`) chega com o Terraform da Function App.
+O deploy fica no `cd.yml` (ver [Infraestrutura e deploy](#infraestrutura-e-deploy)).
+
+## Infraestrutura e deploy
+
+Terraform em `infra/` (ticket 45, etapa 4), um estado por ambiente (`auth-function-hom.tfstate`, `auth-function-prod.tfstate`). Cria:
+
+| Recurso | Nome | Observação |
+|---|---|---|
+| Resource group | `rg-autorepair-auth-<env>` | |
+| Storage account | `stautorepairfn<env><sufixo>` | Pacote publicado (container `deployments`) e `AzureWebJobsStorage`, os dois por identidade gerenciada |
+| Plano e Function App | `asp-autorepair-auth-<env>`, `func-autorepair-auth-<env>` | Flex Consumption (`FC1`), .NET 10 isolated, 2 GB, no máximo 5 instâncias |
+| Papéis da identidade da function | `Storage Blob Data Owner` no storage, `Key Vault Secrets User` no Key Vault | Os dois papéis que a identidade dos pipelines pode atribuir |
+| Rota no API Management | API `auth-<env>`, `POST /<env>/auth/cpf` | O gateway é do repo do cluster; a rota é daqui (decisão 12) |
+
+A connection string, a chave do JWT e o export OTLP vêm do Key Vault compartilhado por Key Vault references (`@Microsoft.KeyVault(...)` nas app settings), lidas pela identidade da function. Nenhum segredo passa pelo GitHub.
+
+`.github/workflows/cd.yml`:
+
+| Evento | Jobs |
+|---|---|
+| PR para `develop` ou `main` | `Terraform Validate`, `Terraform Plan` (ambiente da branch de destino) |
+| Push na `develop` / `main` | `Terraform Validate`, `Deploy` (environment `homologacao` / `producao`): `terraform apply`, `dotnet publish`, publicação no Flex Consumption e cadastro da chave do gateway na function |
+
+Os jobs que entram na Azure só rodam depois do bootstrap. Pré-requisitos na Azure, nesta ordem: bootstrap, `fiap-autorepair-infra-database` (connection string) e `fiap-autorepair-infra-k8s` (chave do JWT e o API Management).
+
+Decisões da etapa 4 (propostas pelo assistente, ainda não revisadas pelo usuário):
+
+10. **Teto de 5 instâncias** (`maximum_instance_count`). O tier Consumption do API Management não limita requisições por IP (ver a decisão 10 do README do cluster), então a mitigação da decisão 2 perde o seu mecanismo principal. Um teto baixo limita a vazão total de tentativas de login, que ainda é a única barreira contra quem testa CPFs em massa, junto com o alerta sobre `customer_not_found` (ticket 53). Custo aceito: um pico legítimo acima disso fica mais lento, o que não acontece num projeto acadêmico. O padrão do Flex Consumption seria 100.
+11. **A chave do gateway nasce no Terraform e é cadastrada pelo pipeline depois do deploy.** Ler a chave da function com um data source exige o host no ar, o que não acontece no primeiro `apply` (ainda sem código). Gerando o valor aqui, o gateway é configurado no mesmo `apply` e a chave entra na function com `az functionapp keys set` logo depois da publicação. Rejeitado: dois `apply` por deploy, ou o primeiro deploy falhar e precisar de nova execução.
+12. **A rota `/auth` do gateway é criada aqui.** Este repo conhece a URL e a chave da function, e o cluster já é pré-requisito dela (chave do JWT). Se a rota ficasse no repo do cluster, os dois dependeriam um do outro. O API Management é encontrado pelo resource group (`rg-autorepair-aks`), sem copiar o nome à mão.
+13. **OTLP só quando o segredo existe.** As variáveis `OTEL_EXPORTER_OTLP_*` só entram nas app settings se o repo do cluster gravou o endpoint no Key Vault (o que depende da license key do New Relic). Uma Key Vault reference para um segredo inexistente viraria o texto literal da referência, e o exporter quebraria ao tentar interpretá-lo como URL.
+
+**A conferir no primeiro `apply`** (não foi possível validar sem provisionar): se o provider do Flex Consumption já define `AzureWebJobsStorage` sozinho com a identidade (nesse caso, a app setting `AzureWebJobsStorage__accountName` daqui fica redundante e pode gerar diferença a cada `plan`), e se o `az functionapp keys set` funciona no Flex Consumption logo depois da publicação.

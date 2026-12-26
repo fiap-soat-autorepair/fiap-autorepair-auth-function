@@ -11,6 +11,8 @@ namespace Fiap.AutoRepair.Auth.Infrastructure.IoC;
 [ExcludeFromCodeCoverage]
 public static class DependencyInjection
 {
+    public const string MeterName = "Fiap.AutoRepair.Auth";
+
     public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration configuration)
     {
         var connectionString = configuration.GetConnectionString("DefaultConnection")
@@ -18,6 +20,8 @@ public static class DependencyInjection
 
         services.AddScoped<ICustomerRepository>(_ => new CustomerRepository(connectionString));
         services.AddSingleton<IJwtService, JwtService>();
+        services.AddMetrics();
+        services.AddSingleton<IAuthMetrics, AuthMetrics>();
 
         return services;
     }

@@ -11,6 +11,7 @@ builder.ConfigureFunctionsWebApplication();
 builder.Services
     .AddApplication()
     .AddInfrastructure(builder.Configuration)
-    .AddFunction();
+    .AddFunction()
+    .AddObservability(builder.Configuration);
 
 await builder.Build().RunAsync();

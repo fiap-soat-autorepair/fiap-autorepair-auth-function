@@ -1,0 +1,51 @@
+name: CI - Develop
+
+on:
+  push:
+    branches:
+      - develop
+
+jobs:
+  ci:
+    name: CI
+    uses: ./.github/workflows/ci-tests.yml
+
+  open-main-pr:
+    name: Open PR to Main
+    runs-on: ubuntu-latest
+    needs: ci
+    permissions:
+      contents: read
+      pull-requests: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure release label exists
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh label create "release" \
+            --color "0e8a16" \
+            --description "Automated release PR" \
+          2>/dev/null || true
+
+      - name: Open PR develop → main
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh pr create \
+            --base main \
+            --head develop \
+            --title "release: promote develop to main" \
+            --body "## Automated Release PR
+
+          All CI checks passed on \`develop\`. This PR was opened automatically.
+
+          ### Checklist
+          - [ ] Review changes
+          - [ ] Confirm all tests passed in CI
+          - [ ] Approve and merge to promote to production" \
+            --label release \
+          || echo "::notice::PR already exists between develop and main."

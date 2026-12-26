@@ -1,0 +1,14 @@
+name: CI - Pull Request
+
+# Roda em todo PR para develop ou main, qualquer que seja o nome da branch de origem
+# (antes só branches feature/** tinham CI).
+on:
+  pull_request:
+    branches:
+      - develop
+      - main
+
+jobs:
+  ci:
+    name: CI
+    uses: ./.github/workflows/ci-tests.yml

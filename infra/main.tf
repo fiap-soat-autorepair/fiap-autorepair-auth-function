@@ -62,7 +62,7 @@ locals {
       "Jwt__Issuer"                          = var.jwt_issuer
       "Jwt__Audience"                        = var.jwt_audience
       "Jwt__ExpirationInMinutes"             = "15"
-      "OTEL_SERVICE_NAME"                    = "fiap-autorepair-auth-function"
+      "OTEL_SERVICE_NAME"                    = "fiap-autorepair-auth-function-${var.environment}"
       "OTEL_RESOURCE_ATTRIBUTES"             = "deployment.environment.name=${var.environment}"
     },
     local.otlp_enabled ? {

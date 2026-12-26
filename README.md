@@ -57,7 +57,6 @@ Já fechadas no refinamento da Fase 3 (backlog da API, ticket 45):
 **Pendentes neste ticket:**
 
 - Login próprio no banco, só com leitura na tabela `Customers`. Localmente a function usa o mesmo login da API (etapa 4, junto com o Terraform).
-- Testes de integração do repositório contra um SQL Server de verdade, com o schema do `db/init.sql` da API (etapa 3).
 
 ## Estrutura
 
@@ -68,7 +67,8 @@ src/
   Fiap.AutoRepair.Auth.Infrastructure  acesso ao banco (Microsoft.Data.SqlClient) e emissão do JWT
   Fiap.AutoRepair.Auth.Function        HTTP trigger, validação e mapeamento da requisição, DI
 tests/
-  Fiap.AutoRepair.Auth.UnitTests
+  Fiap.AutoRepair.Auth.UnitTests         use case, token, validator, mapper, trigger HTTP e composição do DI
+  Fiap.AutoRepair.Auth.IntegrationTests  repositório e use case contra SQL Server, com o schema da API
 ```
 
 Diferenças em relação à API:
@@ -95,15 +95,29 @@ Com `AzureWebJobsStorage` vazio o host registra uma vez que o storage está "Unh
 
 ## Testes
 
+Unitários:
+
 ```bash
-dotnet test Fiap.AutoRepair.Auth.slnx
+dotnet test tests/Fiap.AutoRepair.Auth.UnitTests
 ```
+
+Integração: sobem um SQL Server próprio (porta `14331`, para não colidir com o `14330` dos testes da API) e aplicam o `db/init.sql` **da API**, que é a fonte única do schema. O caminho do arquivo vem da variável `API_SCHEMA_SCRIPT`; sem ela, os testes falham com uma mensagem explicando o que configurar.
+
+```bash
+docker compose -f docker-compose.tests.yml up -d
+API_SCHEMA_SCRIPT=../fiap-autorepair-api/db/init.sql dotnet test tests/Fiap.AutoRepair.Auth.IntegrationTests
+docker compose -f docker-compose.tests.yml down
+```
+
+Rejeitado: uma cópia da tabela `Customers` neste repo. Ela deixaria de acusar uma mudança de coluna feita na API, que é justamente o que o teste precisa pegar.
+
+Não há testes funcionais como os da API (`WebApplicationFactory`), porque o host do Functions não tem equivalente em memória. A composição do DI é coberta por um teste unitário que monta os serviços e instancia a function, e o fluxo de ponta a ponta foi validado com o `func start` contra o SQL do docker-compose da API.
 
 ## CI
 
 Mesmo desenho da API:
 
-- **`ci-tests.yml`**: workflow reutilizável com build e testes. Gera os checks `CI / Build` e `CI / Unit Tests`.
+- **`ci-tests.yml`**: workflow reutilizável com build e testes. Gera os checks `CI / Build`, `CI / Unit Tests` e `CI / Integration Tests`. O job de integração baixa só o `db/init.sql` do repo da API, da branch de destino do PR (ou da própria branch, no push), para testar contra o schema do mesmo ambiente.
 - **`ci-pull-request.yml`**: roda em todo PR para `develop` ou `main`.
 - **`ci-develop.yml`**: roda no push na `develop` e, se passar, abre automaticamente o PR `develop` → `main`.
 

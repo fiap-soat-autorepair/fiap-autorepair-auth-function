@@ -6,6 +6,7 @@
     <Project Path="src/Fiap.AutoRepair.Auth.Function/Fiap.AutoRepair.Auth.Function.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Fiap.AutoRepair.Auth.IntegrationTests/Fiap.AutoRepair.Auth.IntegrationTests.csproj" />
     <Project Path="tests/Fiap.AutoRepair.Auth.UnitTests/Fiap.AutoRepair.Auth.UnitTests.csproj" />
   </Folder>
 </Solution>

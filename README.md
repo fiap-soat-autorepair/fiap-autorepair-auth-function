@@ -17,6 +17,23 @@ Serverless function (Azure Functions) que autentica o cliente por CPF e emite o 
 
 O token segue o contrato definido no ticket 44 da API: mesma chave, issuer e audience da API, com as claims `sub` e `customer_id` (ambas com o id do cliente) e `role: "Customer"`. Com esse token o cliente usa as rotas `/api/v1/me/...` da API (consultar as próprias OS e aprovar ou recusar orçamento).
 
+### Contrato
+
+```http
+POST /api/v1/auth/cpf
+Content-Type: application/json
+x-functions-key: <chave da function, enviada pelo API Gateway; dispensada localmente>
+
+{ "correlationId": "0d4c7a7e-...", "cpf": "12345678909" }
+```
+
+| Status | Quando | Corpo |
+|---|---|---|
+| 200 | cliente existe e está ativo | `Output` com `result.accessToken` (mesmo formato do login da API) |
+| 400 | `correlationId` vazio, CPF ausente, com tamanho diferente de 11 ou com dígitos verificadores inválidos, ou JSON malformado | `Output` com `errorMessages` |
+| 401 | CPF sem cadastro **ou** cliente inativo | vazio |
+| 415 | `Content-Type` diferente de JSON | vazio |
+
 ## Decisões
 
 Decididas pelo usuário em 2026-12-26, no início do ticket 45:
@@ -30,6 +47,7 @@ Propostas pelo assistente na implementação, seguindo o padrão da API:
 4. **CPF só com os 11 dígitos, sem pontuação**, como o campo `document` da API. Quem remove a máscara é o front. CNPJ não faz login: o ticket trata só de pessoa física.
 5. **CPF mascarado nos logs** (`***25`, só os dois últimos dígitos). É dado pessoal (LGPD), e os dois últimos dígitos bastam para cruzar um log com uma reclamação.
 6. **O mesmo padrão de código da API**, com as limitações do Azure Functions: Clean Architecture em quatro projetos, `Output` como resultado dos use cases, FluentValidation na entrada e o log no formato `[{CorrelationId}] | ...`. O `correlationId` vem no corpo da requisição, como em toda rota de escrita da API. As diferenças estão em [Estrutura](#estrutura).
+7. **Trigger com `AuthorizationLevel.Function`, não `Anonymous`.** Na Azure, a URL da Function App só responde a quem envia a chave da function, e quem a envia é o API Gateway. Com `Anonymous`, qualquer um chamaria a URL direta da Function App e escaparia do limite de requisições do gateway, que é a mitigação da decisão 2. Localmente o Core Tools não exige a chave. Rejeitado: `Anonymous` com restrição de IP de entrada na Function App, que depende de configuração de rede fora do código e é mais difícil de manter igual entre homologação e produção.
 
 Já fechadas no refinamento da Fase 3 (backlog da API, ticket 45):
 
@@ -38,8 +56,8 @@ Já fechadas no refinamento da Fase 3 (backlog da API, ticket 45):
 
 **Pendentes neste ticket:**
 
-- Login próprio no banco, só com leitura na tabela `Customers`. Localmente a function usa o mesmo login da API.
-- Retry na conexão com o banco. O Azure SQL free leva até cerca de 1 minuto para sair do auto-pause.
+- Login próprio no banco, só com leitura na tabela `Customers`. Localmente a function usa o mesmo login da API (etapa 4, junto com o Terraform).
+- Testes de integração do repositório contra um SQL Server de verdade, com o schema do `db/init.sql` da API (etapa 3).
 
 ## Estrutura
 
@@ -55,7 +73,7 @@ tests/
 
 Diferenças em relação à API:
 
-- **Sem EF Core.** A function só lê três colunas de uma tabela. Uma query parametrizada com `Microsoft.Data.SqlClient` evita o custo de inicialização do EF num ambiente com cold start. O schema continua sendo do `db/init.sql` da API, e este repo não cria nem altera tabelas.
+- **Sem EF Core.** A function só lê três colunas de uma tabela. Uma query parametrizada com `Microsoft.Data.SqlClient` evita o custo de inicialização do EF num ambiente com cold start. A conexão usa o retry configurável do SqlClient com os mesmos limites do `EnableRetryOnFailure` da API (até 6 novas tentativas, espera máxima de 30 s), o bastante para o Azure SQL free sair do auto-pause. O schema continua sendo do `db/init.sql` da API, e este repo não cria nem altera tabelas.
 - **Sem Serilog.** O host do Azure Functions já coleta o `ILogger` padrão. A observabilidade fica para o ticket 46.
 - **Prefixo de rota `api/v1`**, configurado no `host.json`, igual ao da API.
 
@@ -72,6 +90,8 @@ func start
 ```
 
 O `local.settings.json` fica fora do git porque guarda a connection string e a chave do JWT. As chaves seguem os nomes da configuração da API (`ConnectionStrings__DefaultConnection`, `Jwt__SecretKey`, `Jwt__Issuer`, `Jwt__Audience`, `Jwt__ExpirationInMinutes`). Para a API aceitar o token, `Jwt__*` precisa ter os mesmos valores do `appsettings` da API.
+
+Com `AzureWebJobsStorage` vazio o host registra uma vez que o storage está "Unhealthy". Para um HTTP trigger isso não atrapalha nada; o aviso some com o [Azurite](https://learn.microsoft.com/azure/storage/common/storage-use-azurite) rodando e `UseDevelopmentStorage=true`.
 
 ## Testes
 

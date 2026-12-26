@@ -6,15 +6,19 @@ namespace Fiap.AutoRepair.Auth.UnitTests.Application.Commons;
 
 public class StringExtensionsUnitTests
 {
-    [Theory]
+    [Theory(DisplayName = "IsValidCpf >> Should return true >> When CPF has 11 digits and valid check digits")]
     [InlineData("52998224725")]
     [InlineData("11144477735")]
-    public void Should_accept_valid_cpf(string cpf)
+    public void IsValidCpf_ShouldReturnTrue_WhenCpfHas11DigitsAndValidCheckDigits(string cpf)
     {
-        cpf.IsValidCpf().Should().BeTrue();
+        // Act
+        var result = cpf.IsValidCpf();
+
+        // Assert
+        result.Should().BeTrue();
     }
 
-    [Theory]
+    [Theory(DisplayName = "IsValidCpf >> Should return false >> When CPF is malformed or has invalid check digits")]
     [InlineData("52998224724")]
     [InlineData("11111111111")]
     [InlineData("529.982.247-25")]
@@ -22,8 +26,12 @@ public class StringExtensionsUnitTests
     [InlineData("529982247250")]
     [InlineData("11222333000181")]
     [InlineData("")]
-    public void Should_reject_invalid_cpf(string cpf)
+    public void IsValidCpf_ShouldReturnFalse_WhenCpfIsMalformedOrHasInvalidCheckDigits(string cpf)
     {
-        cpf.IsValidCpf().Should().BeFalse();
+        // Act
+        var result = cpf.IsValidCpf();
+
+        // Assert
+        result.Should().BeFalse();
     }
 }

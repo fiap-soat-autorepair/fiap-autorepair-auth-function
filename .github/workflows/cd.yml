@@ -12,7 +12,6 @@ on:
   workflow_dispatch:
 
 permissions:
-  id-token: write
   contents: read
 
 concurrency:
@@ -54,6 +53,9 @@ jobs:
     if: github.event_name == 'pull_request' && vars.AZURE_CLIENT_ID != ''
     needs: validate
     runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
     defaults:
       run:
         working-directory: infra
@@ -70,6 +72,9 @@ jobs:
     if: github.event_name != 'pull_request' && vars.AZURE_CLIENT_ID != ''
     needs: validate
     runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
     environment: ${{ github.ref_name == 'main' && 'producao' || 'homologacao' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

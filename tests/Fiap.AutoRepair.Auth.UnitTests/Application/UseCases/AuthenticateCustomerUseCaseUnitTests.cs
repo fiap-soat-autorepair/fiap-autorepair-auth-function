@@ -1,3 +1,4 @@
+using Fiap.AutoRepair.Auth.Application.Commons;
 using Fiap.AutoRepair.Auth.Application.DTOs.Customers;
 using Fiap.AutoRepair.Auth.Application.Interfaces.Repositories;
 using Fiap.AutoRepair.Auth.Application.Interfaces.Services;
@@ -18,6 +19,7 @@ public class AuthenticateCustomerUseCaseUnitTests : LoggerTestBase<AuthenticateC
 
     private readonly Mock<ICustomerRepository> _customerRepositoryMock = new();
     private readonly Mock<IJwtService> _jwtServiceMock = new();
+    private readonly Mock<IAuthMetrics> _metricsMock = new();
     private readonly AuthenticateCustomerUseCase _useCase;
 
     public AuthenticateCustomerUseCaseUnitTests()
@@ -25,6 +27,7 @@ public class AuthenticateCustomerUseCaseUnitTests : LoggerTestBase<AuthenticateC
         _useCase = new(
             _customerRepositoryMock.Object,
             _jwtServiceMock.Object,
+            _metricsMock.Object,
             LoggerMock.Object
         );
     }
@@ -56,6 +59,8 @@ public class AuthenticateCustomerUseCaseUnitTests : LoggerTestBase<AuthenticateC
         result.ErrorMessages.Should().BeEmpty();
         result.Result.Should().Be(new AuthenticateCustomerResponse("access-token"));
         VerifyLog(LogLevel.Information, $"[{input.CorrelationId}] | Customer [{customer.Id}] authenticated.", Times.Once());
+        _metricsMock.Verify(x => x.CustomerAuthenticated(), Times.Once);
+        _metricsMock.Verify(x => x.CustomerAuthenticationFailed(It.IsAny<string>()), Times.Never);
     }
 
     [Fact(DisplayName = "Handle >> Should Fail >> When customer does not exist")]
@@ -75,6 +80,8 @@ public class AuthenticateCustomerUseCaseUnitTests : LoggerTestBase<AuthenticateC
         result.Result.Should().BeNull();
         _jwtServiceMock.Verify(x => x.GenerateToken(It.IsAny<Customer>()), Times.Never);
         VerifyLog(LogLevel.Warning, $"[{input.CorrelationId}] | Customer not found with CPF [***25].", Times.Once());
+        _metricsMock.Verify(x => x.CustomerAuthenticationFailed(AuthFailureReasons.CustomerNotFound), Times.Once);
+        _metricsMock.Verify(x => x.CustomerAuthenticated(), Times.Never);
     }
 
     [Fact(DisplayName = "Handle >> Should Fail >> When customer is inactive")]
@@ -95,6 +102,8 @@ public class AuthenticateCustomerUseCaseUnitTests : LoggerTestBase<AuthenticateC
         result.Result.Should().BeNull();
         _jwtServiceMock.Verify(x => x.GenerateToken(It.IsAny<Customer>()), Times.Never);
         VerifyLog(LogLevel.Warning, $"[{input.CorrelationId}] | Customer [{customer.Id}] is inactive.", Times.Once());
+        _metricsMock.Verify(x => x.CustomerAuthenticationFailed(AuthFailureReasons.CustomerInactive), Times.Once);
+        _metricsMock.Verify(x => x.CustomerAuthenticated(), Times.Never);
     }
 
     [Fact(DisplayName = "Handle >> Should return the same error >> When customer does not exist or is inactive")]

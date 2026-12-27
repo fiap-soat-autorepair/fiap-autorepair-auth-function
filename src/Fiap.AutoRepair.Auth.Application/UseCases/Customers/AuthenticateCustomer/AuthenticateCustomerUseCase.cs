@@ -11,11 +11,13 @@ namespace Fiap.AutoRepair.Auth.Application.UseCases.Customers.AuthenticateCustom
 public class AuthenticateCustomerUseCase(
     ICustomerRepository customerRepository,
     IJwtService jwtService,
+    IAuthMetrics metrics,
     ILogger<AuthenticateCustomerUseCase> logger
 ) : IAuthenticateCustomerUseCase
 {
     private readonly ICustomerRepository _customerRepository = customerRepository;
     private readonly IJwtService _jwtService = jwtService;
+    private readonly IAuthMetrics _metrics = metrics;
     private readonly ILogger<AuthenticateCustomerUseCase> _logger = logger;
 
     public async Task<Output> Handle(AuthenticateCustomerInput input, CancellationToken cancellationToken)
@@ -32,6 +34,7 @@ public class AuthenticateCustomerUseCase(
                 input.Cpf.MaskCpf()
             );
 
+            _metrics.CustomerAuthenticationFailed(AuthFailureReasons.CustomerNotFound);
             output.AddErrorMessage("Unable to authenticate customer");
             return output;
         }
@@ -44,11 +47,13 @@ public class AuthenticateCustomerUseCase(
                 customer.Id
             );
 
+            _metrics.CustomerAuthenticationFailed(AuthFailureReasons.CustomerInactive);
             output.AddErrorMessage("Unable to authenticate customer");
             return output;
         }
 
         var accessToken = _jwtService.GenerateToken(customer);
+        _metrics.CustomerAuthenticated();
 
         _logger.LogInformation(
             "[{CorrelationId}] | Customer [{CustomerId}] authenticated.",

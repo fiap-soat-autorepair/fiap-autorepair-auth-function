@@ -8,6 +8,7 @@ Serverless function (Azure Functions) que autentica o cliente por CPF e emite o 
 - [Decisões](#decisões)
 - [Estrutura](#estrutura)
 - [Rodando localmente](#rodando-localmente)
+- [Observabilidade](#observabilidade)
 - [Testes](#testes)
 - [CI](#ci)
 
@@ -64,17 +65,17 @@ Já fechadas no refinamento da Fase 3 (backlog da API, ticket 45):
 src/
   Fiap.AutoRepair.Auth.Domain          modelo de leitura do cliente
   Fiap.AutoRepair.Auth.Application     use case, Output, interfaces de repositório e de token
-  Fiap.AutoRepair.Auth.Infrastructure  acesso ao banco (Microsoft.Data.SqlClient) e emissão do JWT
-  Fiap.AutoRepair.Auth.Function        HTTP trigger, validação e mapeamento da requisição, DI
+  Fiap.AutoRepair.Auth.Infrastructure  acesso ao banco (Microsoft.Data.SqlClient), emissão do JWT e métricas
+  Fiap.AutoRepair.Auth.Function        HTTP trigger, validação e mapeamento da requisição, DI e OpenTelemetry
 tests/
-  Fiap.AutoRepair.Auth.UnitTests         use case, token, validator, mapper, trigger HTTP e composição do DI
+  Fiap.AutoRepair.Auth.UnitTests         use case, token, métricas, validator, mapper, trigger HTTP e composição do DI
   Fiap.AutoRepair.Auth.IntegrationTests  repositório e use case contra SQL Server, com o schema da API
 ```
 
 Diferenças em relação à API:
 
 - **Sem EF Core.** A function só lê três colunas de uma tabela. Uma query parametrizada com `Microsoft.Data.SqlClient` evita o custo de inicialização do EF num ambiente com cold start. A conexão usa o retry configurável do SqlClient com os mesmos limites do `EnableRetryOnFailure` da API (até 6 novas tentativas, espera máxima de 30 s), o bastante para o Azure SQL free sair do auto-pause. O schema continua sendo do `db/init.sql` da API, e este repo não cria nem altera tabelas.
-- **Sem Serilog.** O host do Azure Functions já coleta o `ILogger` padrão. A observabilidade fica para o ticket 46.
+- **Sem Serilog.** O host do Azure Functions já coleta o `ILogger` padrão, e o OpenTelemetry exporta os mesmos logs por OTLP (ver [Observabilidade](#observabilidade)).
 - **Prefixo de rota `api/v1`**, configurado no `host.json`, igual ao da API.
 
 O guia de colaboração ([`CLAUDE.md`](CLAUDE.md)) e os padrões em [`docs/standards/`](docs/standards/) são cópias dos arquivos genéricos da API.
@@ -92,6 +93,28 @@ func start
 O `local.settings.json` fica fora do git porque guarda a connection string e a chave do JWT. As chaves seguem os nomes da configuração da API (`ConnectionStrings__DefaultConnection`, `Jwt__SecretKey`, `Jwt__Issuer`, `Jwt__Audience`, `Jwt__ExpirationInMinutes`). Para a API aceitar o token, `Jwt__*` precisa ter os mesmos valores do `appsettings` da API.
 
 Com `AzureWebJobsStorage` vazio o host registra uma vez que o storage está "Unhealthy". Para um HTTP trigger isso não atrapalha nada; o aviso some com o [Azurite](https://learn.microsoft.com/azure/storage/common/storage-use-azurite) rodando e `UseDevelopmentStorage=true`.
+
+## Observabilidade
+
+Ticket 46, mesmo desenho da API: OpenTelemetry com export OTLP (destino previsto: New Relic), ligado só quando `OTEL_EXPORTER_OTLP_ENDPOINT` tem valor. Sem a variável, a function roda igual e não tenta exportar nada.
+
+- **Traces**: o span da invocação (`function AuthenticateCustomer`, do pacote `Microsoft.Azure.Functions.Worker.OpenTelemetry`) e o da consulta SQL. O `traceparent` de quem chama (o API Gateway) é continuado: o mesmo trace id aparece no gateway, na function e nos logs.
+- **Logs**: os do `ILogger`, com trace id, por OTLP. O CPF continua mascarado (`***25`). A consulta SQL é parametrizada, então o span do banco não carrega o CPF.
+- **Métrica** `auth.customer.authentications` (meter `Fiap.AutoRepair.Auth`), com o atributo `result`: `success`, `customer_not_found` ou `customer_inactive`. Requisições que a validação rejeita (400) não chegam ao use case e não contam. Falhas do banco aparecem como erro no trace da invocação.
+
+| Variável | Exemplo |
+|---|---|
+| `OTEL_SERVICE_NAME` | `fiap-autorepair-auth-function` (o padrão, se ausente) |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | `https://otlp.nr-data.net:4318` |
+| `OTEL_EXPORTER_OTLP_PROTOCOL` | `http/protobuf` |
+| `OTEL_EXPORTER_OTLP_HEADERS` | `api-key=<license key do New Relic>` |
+
+Na Azure, essas variáveis viram app settings da Function App (o header com a chave vem do Key Vault). Para conferir localmente, suba o coletor do compose da API (`docker compose --profile observability up -d otel-collector`, no repo da API), coloque `"OTEL_EXPORTER_OTLP_ENDPOINT": "http://localhost:4318"` no `local.settings.json` e acompanhe `docker compose logs -f otel-collector`.
+
+**Decisões (propostas pelo assistente, ainda não revisadas pelo usuário):**
+
+8. **Só o worker exporta; o host fica no modo padrão** (sem `"telemetryMode": "OpenTelemetry"` no `host.json`). O worker já recebe do host o contexto do trace, então a continuidade do `traceparent` não depende do host (conferido localmente com um `traceparent` fixo). Rejeitado: ligar o modo OpenTelemetry do host também, que acrescenta spans do runtime mas reenvia os logs do worker que passam por ele, com risco de logs duplicados. Pode ser revisto quando houver um backend real para comparar.
+9. **Uma métrica com `result` em vez de contar só as falhas.** A taxa de sucesso sai da mesma série, e um pico de `customer_not_found` é o sinal de alguém testando CPFs (o risco da decisão 2). Nenhum atributo leva o CPF ou o id do cliente: atributo de métrica com valor único por pessoa explode a cardinalidade e vaza dado pessoal.
 
 ## Testes
 

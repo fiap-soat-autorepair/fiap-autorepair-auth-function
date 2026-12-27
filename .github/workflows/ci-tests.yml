@@ -1,0 +1,124 @@
+name: CI - Tests
+
+# Workflow reutilizável: build, testes unitários e de integração, chamado pelos pipelines de PR e develop.
+# Os jobs que chamam este workflow se chamam todos "CI", então os checks saem com o mesmo nome
+# ("CI / Build", "CI / Unit Tests", "CI / Integration Tests") em qualquer evento. É isso que deixa o PR automático
+# develop → main passar nos checks obrigatórios: PR aberto pelo GITHUB_TOKEN não dispara pipeline,
+# mas o push na develop já rodou estes mesmos checks no mesmo commit.
+on:
+  workflow_call:
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.x'
+
+      - name: Restore
+        run: dotnet restore Fiap.AutoRepair.Auth.slnx
+
+      - name: Build
+        run: dotnet build Fiap.AutoRepair.Auth.slnx --no-restore --configuration Release
+
+  unit-tests:
+    name: Unit Tests
+    runs-on: ubuntu-latest
+    needs: build
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.x'
+
+      - name: Restore
+        run: dotnet restore Fiap.AutoRepair.Auth.slnx
+
+      - name: Unit Tests
+        run: >
+          dotnet test
+          tests/Fiap.AutoRepair.Auth.UnitTests/Fiap.AutoRepair.Auth.UnitTests.csproj
+          --no-restore
+          --configuration Release
+          --logger "trx;LogFileName=unit-results.trx"
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-results
+          path: '**/*.trx'
+
+  integration-tests:
+    name: Integration Tests
+    runs-on: ubuntu-latest
+    needs: unit-tests
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # O schema é da API (db/init.sql): os testes rodam contra o mesmo arquivo da branch equivalente
+      # (develop ou main) do repo da API, em vez de uma cópia que poderia ficar desatualizada.
+      - name: Checkout API schema
+        uses: actions/checkout@v4
+        with:
+          repository: fiap-soat-autorepair/fiap-autorepair-api
+          ref: ${{ github.base_ref || github.ref_name }}
+          path: api-schema
+          sparse-checkout: db/init.sql
+          sparse-checkout-cone-mode: false
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.x'
+
+      - name: Restore
+        run: dotnet restore Fiap.AutoRepair.Auth.slnx
+
+      - name: Start SQL Server
+        run: docker compose -f docker-compose.tests.yml up -d
+
+      - name: Wait for SQL Server to be healthy
+        run: |
+          echo "Waiting for SQL Server..."
+          until [ "$(docker inspect auth-integration-sql --format '{{.State.Health.Status}}')" = "healthy" ]; do
+            echo "  still waiting..."
+            sleep 5
+          done
+          echo "SQL Server is ready."
+
+      - name: Integration Tests
+        run: >
+          dotnet test
+          tests/Fiap.AutoRepair.Auth.IntegrationTests/Fiap.AutoRepair.Auth.IntegrationTests.csproj
+          --no-restore
+          --configuration Release
+          --logger "trx;LogFileName=integration-results.trx"
+        env:
+          API_SCHEMA_SCRIPT: ${{ github.workspace }}/api-schema/db/init.sql
+          ConnectionStrings__MasterConnection: "Server=localhost,14331;User Id=sa;Password=Integration@Test123;TrustServerCertificate=True;"
+          ConnectionStrings__DefaultConnection: "Server=localhost,14331;Database=AuthIntegrationTestsDb;User Id=sa;Password=Integration@Test123;TrustServerCertificate=True;"
+
+      - name: Stop SQL Server
+        if: always()
+        run: docker compose -f docker-compose.tests.yml down
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integration-test-results
+          path: '**/*.trx'

@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Fiap.AutoRepair.Auth.Domain</RootNamespace>
+  </PropertyGroup>
+
+</Project>
